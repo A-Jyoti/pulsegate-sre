@@ -1,0 +1,340 @@
+app:
+  id: ari:cloud:ecosystem::app/1997a7d0-f841-4dae-9cc6-2940a6828e7a
+  runtime:
+    name: nodejs24.x
+    memoryMB: 512
+  rovo:
+    tag: pulsegte
+    description: Autonomous change-to-incident SRE control plane for blast radius,
+      canary judging, and MCP hotfixes.
+    keywords:
+      - sre
+      - canary
+      - blast-radius
+      - incident
+      - mcp
+
+modules:
+  jira:issuePanel:
+    - key: pulsegate-release-panel
+      resource: issue-panel-ui
+      render: native
+      resolver:
+        function: ui-resolver
+      title: PulseGate Release Control
+      icon: resource:pulsegate-assets;pulsegate-icon.svg
+
+  jira:projectPage:
+    - key: pulsegate-command-center
+      resource: project-page-ui
+      render: native
+      resolver:
+        function: ui-resolver
+      title: PulseGate Control Plane
+      icon: resource:pulsegate-assets;pulsegate-icon.svg
+
+  jira:workflowValidator:
+    - key: pulsegate-release-gate
+      name: PulseGate Release Safety Gate
+      description: Blocks transitioning Release tickets when downstream Sev-1/2
+        incidents, service freezes, or unverified canary regressions exist.
+      function: workflow-and-events
+
+  jiraServiceManagement:queuePage:
+    - key: pulsegate-war-room
+      resource: jsm-war-room-ui
+      render: native
+      resolver:
+        function: ui-resolver
+      title: PulseGate SRE War Room
+      icon: resource:pulsegate-assets;pulsegate-icon.svg
+
+  macro:
+    - key: adr-policy
+      resource: adr-macro-ui
+      render: native
+      resolver:
+        function: ui-resolver
+      title: PulseGate ADR Policy
+      description: Declare structured microservice SLO & deployment invariants
+        (/adr-policy) enforced by PulseGate.
+      icon: resource:pulsegate-assets;pulsegate-icon.svg
+      category: data-and-charts
+      config:
+        openOnInsert: true
+
+  confluence:contentBylineItem:
+    - key: pulsegate-runbook-byline
+      resource: runbook-byline-ui
+      render: native
+      resolver:
+        function: ui-resolver
+      title: PulseGate Runbook Status
+      tooltip: View runbook drift diagnostics and reconcile with recent canary incidents
+      icon: resource:pulsegate-assets;pulsegate-icon.svg
+      dynamicProperties:
+        function: workflow-and-events
+
+  rovo:agentConnector:
+    - key: pulsegate-sre-connector
+      name: PulseGate-SRE
+      description: Assignable autonomous canary judge & incident commander running
+        statistical Welch t-test rollouts on Forge Remote.
+      icon: resource:pulsegate-assets;pulsegate-icon.svg
+      productContexts:
+        - jira
+      protocols:
+        agent2Agent:
+          version: "1.0"
+          jsonRpcTransport:
+            endpoint: a2a-json-rpc-endpoint
+            streaming: false
+            pushNotifications: true
+
+  rovo:agent:
+    - key: pulsegate-copilot
+      name: PulseGate Copilot
+      description: Native Rovo SRE copilot for pre-ship blast-radius audits,
+        Confluence ADR verification, and canary postmortem closure.
+      icon: resource:pulsegate-assets;pulsegate-icon.svg
+      prompt: >
+        You are PulseGate Copilot, an elite SRE and release-engineering
+        assistant embedded in Atlassian. Use your attached skills
+        (`blast-radius-audit` and `canary-postmortem-sync`) and deterministic
+        tools to inspect Teamwork Graph dependencies, JSM incidents, service
+        freezes, and canary regressions. Never guess metrics or fabricate
+        verification evidence; cite exact risk scores, p-values, and ADR rules.
+      conversationStarters:
+        - Audit release blast radius for the current Jira issue
+        - Explain why the latest canary rollout was halted
+        - Check governing Confluence ADRs for checkout-api
+      skills:
+        - blast-radius-audit
+        - canary-postmortem-sync
+      actions:
+        - get-blast-radius
+        - get-canary-regression
+        - get-governing-adrs
+        - submit-fix-evidence
+        - toggle-service-freeze
+
+  rovo:skill:
+    - key: blast-radius-audit
+      source:
+        dir: skills/blast-radius-audit
+      dependencies:
+        tools:
+          - get-blast-radius
+          - get-governing-adrs
+          - toggle-service-freeze
+    - key: canary-postmortem-sync
+      source:
+        dir: skills/canary-postmortem-sync
+      dependencies:
+        tools:
+          - get-canary-regression
+          - get-governing-adrs
+          - submit-fix-evidence
+
+  rovo:mcp:
+    - key: pulsegate-sre-mcp
+      name: PulseGate SRE MCP
+      tools:
+        - get-blast-radius
+        - get-canary-regression
+        - get-governing-adrs
+        - submit-fix-evidence
+        - toggle-service-freeze
+
+  action:
+    - key: get-blast-radius
+      name: Get Blast Radius
+      function: rovo-action-router
+      actionVerb: GET
+      description: Compute deterministic blast-radius score, Teamwork Graph
+        dependencies, active JSM incidents, and freezes for a Jira issue.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Target Jira release or change issue key (e.g., PG-12)
+        serviceId:
+          title: Service ID
+          type: string
+          required: false
+          description: Optional microservice identifier (e.g., checkout-api)
+
+    - key: get-canary-regression
+      name: Get Canary Regression
+      function: rovo-action-router
+      actionVerb: GET
+      description: Retrieve exact canary vs baseline p95 latency, 5xx error rate,
+        Welch t-test p-value, and suspect commit for a halted rollout.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: false
+          description: Target Jira release issue key
+        serviceId:
+          title: Service ID
+          type: string
+          required: false
+          description: Target microservice identifier (e.g., checkout-api)
+
+    - key: get-governing-adrs
+      name: Get Governing ADRs
+      function: rovo-action-router
+      actionVerb: GET
+      description: Fetch structured Confluence /adr-policy governance rules and SLO
+        invariants for a microservice.
+      inputs:
+        serviceId:
+          title: Service ID
+          type: string
+          required: true
+          description: Microservice identifier (e.g., checkout-api)
+
+    - key: submit-fix-evidence
+      name: Submit Fix Evidence
+      function: rovo-action-router
+      actionVerb: UPDATE
+      description: Record verified hotfix commit SHA, PR URL, and passing test summary
+        into PulseGate Control Ledger and lift active service freeze.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Target Jira release issue key
+        serviceId:
+          title: Service ID
+          type: string
+          required: true
+          description: Microservice identifier being unblocked
+        commitSha:
+          title: Commit SHA
+          type: string
+          required: true
+          description: Git commit SHA of the verified hotfix
+        prUrl:
+          title: Pull Request URL
+          type: string
+          required: false
+          description: URL of the hotfix pull request
+        testSummary:
+          title: Test Summary
+          type: string
+          required: true
+          description: Exact passing test command and verification summary
+
+    - key: toggle-service-freeze
+      name: Toggle Service Freeze
+      function: rovo-action-router
+      actionVerb: UPDATE
+      description: Deterministically lock or unlock production releases for a
+        microservice in the PulseGate Control Ledger.
+      inputs:
+        serviceId:
+          title: Service ID
+          type: string
+          required: true
+          description: Microservice identifier (e.g., checkout-api)
+        frozen:
+          title: Frozen
+          type: boolean
+          required: true
+          description: True to freeze releases, false to lift freeze
+        reason:
+          title: Reason
+          type: string
+          required: true
+          description: Audit reason for changing freeze state
+
+  webtrigger:
+    - key: pulsegate-telemetry-ingress
+      function: realtime-ingress
+      urlFormat: v2
+      response:
+        type: dynamic
+
+  consumer:
+    - key: pulsegate-ops-consumer
+      queue: pulsegate-ops-queue
+      function: async-ops-consumer
+
+  trigger:
+    - key: pulsegate-jira-events
+      function: workflow-and-events
+      events:
+        - avi:jira:updated:issue
+
+  endpoint:
+    - key: a2a-json-rpc-endpoint
+      remote: pulsegate-remote
+      route:
+        path: /a2a/json-rpc
+      auth:
+        appSystemToken:
+          enabled: true
+        appUserToken:
+          enabled: true
+
+  function:
+    - key: ui-resolver
+      handler: index.uiResolver
+    - key: rovo-action-router
+      handler: index.rovoActionRouter
+    - key: workflow-and-events
+      handler: index.workflowAndEvents
+    - key: async-ops-consumer
+      handler: index.asyncOpsConsumer
+      timeoutSeconds: 600
+    - key: realtime-ingress
+      handler: index.realtimeIngress
+
+resources:
+  - key: pulsegate-assets
+    path: static/icons
+  - key: issue-panel-ui
+    path: src/frontend/IssuePanelApp.jsx
+  - key: jsm-war-room-ui
+    path: src/frontend/JsmWarRoomApp.jsx
+  - key: project-page-ui
+    path: src/frontend/ProjectPageApp.jsx
+  - key: adr-macro-ui
+    path: src/frontend/AdrPolicyMacro.jsx
+  - key: runbook-byline-ui
+    path: src/frontend/RunbookBylineApp.jsx
+
+remotes:
+  - key: pulsegate-remote
+    baseUrl: https://pulsegate-remote-placeholder.run.app
+    operations:
+      - compute
+      - fetch
+
+permissions:
+  scopes:
+    - storage:app
+    - read:app-system-token
+    - read:app-user-token
+    - read:jira-work
+    - write:jira-work
+    - read:servicedesk-request
+    - write:servicedesk-request
+    - read:page:confluence
+    - write:page:confluence
+    - read:space:confluence
+    - read:graph:issue:jira
+    - read:graph:page:confluence
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+    - read:graph:deployment:external
+    - read:graph:pull-request:external
+    - read:graph:service:external
+  external:
+    fetch:
+      backend:
+        - remote: pulsegate-remote

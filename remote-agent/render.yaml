@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: pulsegate-remote-agent
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ENV
+        value: production
+      - key: DEV_BYPASS_AUTH
+        value: "false"
+      - key: FORGE_APP_ID
+        sync: false
+      - key: PULSEGATE_WEBHOOK_SECRET
+        generateValue: true
