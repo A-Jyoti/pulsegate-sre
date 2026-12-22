@@ -69,12 +69,16 @@ const ProjectPageApp = () => {
 
   useEffect(() => {
     loadCenter();
+    invoke('warmRemote').catch(() => {});
   }, [loadCenter]);
 
   const handleSeedDemo = async () => {
     try {
       setSeeding(true);
-      const res = await invoke('runDemoSeeder', { includeActiveIncident: includeIncident });
+      const res = await invoke('runDemoSeeder', {
+        includeActiveIncident: includeIncident,
+        projectKey: context?.extension?.project?.key || null,
+      });
       setSeedResult(res);
       setStatusMsg({
         appearance: 'success',
@@ -119,8 +123,8 @@ const ProjectPageApp = () => {
     );
   }
 
-  const appAri = context?.extension?.app?.id || '';
-  const appUuid = appAri.includes('/') ? appAri.split('/').pop() : '<YOUR-APP-UUID>';
+  const appAri = data?.appUuid || context?.extension?.app?.id || context?.appId || '1997a7d0-f841-4dae-9cc6-2940a6828e7a';
+  const appUuid = appAri.includes('/') ? appAri.split('/').pop() : appAri;
   const mcpUrl = `https://mcp.atlassian.com/forge/${appUuid}`;
 
   const serviceRows = (data?.services || []).map((s) => ({

@@ -1,6 +1,8 @@
 import api, { route } from '@forge/api';
+import { kvs } from '@forge/kvs';
 import {
   appendAuditEntry,
+  getCanaryRun,
   getControlConfig,
   saveAdrPolicy,
   saveControlConfig,
@@ -15,8 +17,16 @@ import {
  * a Jira Release ticket, and an optional active Sev-2 JSM incident so judges can test
  * all 4 closed-loop stages in <60 seconds without external Datadog/AWS credentials.
  */
-export async function runDemoSeeder({ includeActiveIncident = false, actorAccountId = 'system' } = {}) {
+export async function runDemoSeeder({
+  includeActiveIncident = false,
+  preferredProjectKey = null,
+  actorAccountId = 'system',
+} = {}) {
   const existingCfg = await getControlConfig();
+  const latestCanary = await getCanaryRun('latest');
+  if (latestCanary?.issueKey?.startsWith('VERIFY-')) {
+    await kvs.delete('canary:latest');
+  }
 
   // 1. Seed microservice dependency graph in Forge KVS
   await saveService({
@@ -134,7 +144,10 @@ export async function runDemoSeeder({ includeActiveIncident = false, actorAccoun
       const projRes = await api.asApp().requestJira(route`/rest/api/3/project/search?maxResults=10`);
       if (projRes.ok) {
         const projects = (await projRes.json())?.values || [];
-        const swProject = projects.find((p) => p.projectTypeKey === 'software') || projects[0];
+        const swProject =
+          (preferredProjectKey && projects.find((p) => p.key === preferredProjectKey)) ||
+          projects.find((p) => p.projectTypeKey === 'software') ||
+          projects[0];
         if (swProject) {
           const typesRes = await api
             .asApp()

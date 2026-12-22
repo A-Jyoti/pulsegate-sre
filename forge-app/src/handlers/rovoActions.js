@@ -8,7 +8,9 @@ import {
   getLatestCanaryRun,
   getService,
   listAdrPolicies,
+  listIncidents,
   saveFixEvidence,
+  saveIncident,
   saveService,
 } from '../services/storage.js';
 
@@ -146,6 +148,24 @@ export async function handleRovoAction(payload, context) {
         freezeReason: '',
         unfrozenBy: accountId,
       });
+
+      const incidents = await listIncidents();
+      const autoIncidents = incidents.filter(
+        (inc) =>
+          inc.status !== 'RESOLVED' &&
+          inc.autoCreatedByCanary &&
+          (inc.issueKey === resolvedIssueKey || inc.serviceId === resolvedServiceId)
+      );
+      await Promise.all(
+        autoIncidents.map((inc) =>
+          saveIncident({
+            ...inc,
+            status: 'RESOLVED',
+            resolvedBy: accountId,
+            resolvedAt: new Date().toISOString(),
+          })
+        )
+      );
 
       await appendAuditEntry({
         action: 'HOTFIX_EVIDENCE_SUBMITTED',

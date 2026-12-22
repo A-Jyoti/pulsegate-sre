@@ -36,6 +36,7 @@ const JsmWarRoomApp = () => {
 
   useEffect(() => {
     loadWarRoom();
+    invoke('warmRemote').catch(() => {});
   }, [loadWarRoom]);
 
   useEffect(() => {

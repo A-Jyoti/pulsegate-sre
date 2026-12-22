@@ -1,6 +1,7 @@
 import Resolver from '@forge/resolver';
 import { invokeRemote, webTrigger } from '@forge/api';
 import { handleRovoAction } from './rovoActions.js';
+import { flagConfluenceRunbookDrift, getConfluenceRunbookDrift } from '../services/atlassianApi.js';
 import { issueFrontendSubscribeToken, publishControlPlaneEvent } from '../services/realtimeService.js';
 import { evaluateBlastRadius } from '../services/riskEngine.js';
 import { runDemoSeeder } from '../services/seeder.js';
@@ -28,6 +29,15 @@ import {
 
 const resolver = new Resolver();
 
+const PULSEGATE_APP_UUID = '1997a7d0-f841-4dae-9cc6-2940a6828e7a';
+
+function getAppUuid(context) {
+  const raw = context?.extension?.app?.id || context?.appId || process.env.FORGE_APP_ID || '';
+  if (raw && raw.includes('/')) return raw.split('/').pop();
+  if (raw && raw.length > 20) return raw;
+  return PULSEGATE_APP_UUID;
+}
+
 function getCloudId(context) {
   return (
     context?.cloudId ||
@@ -36,31 +46,30 @@ function getCloudId(context) {
   );
 }
 
-async function resolveAndRegisterWebtrigger(cloudId) {
+async function getWebtriggerUrl() {
   try {
     const cfg = await getControlConfig();
-    if (cfg.webtriggerUrl && cfg.webtriggerRegistered) {
+    if (cfg.webtriggerUrl) {
       return cfg.webtriggerUrl;
     }
     const url = await webTrigger.getUrl('pulsegate-telemetry-ingress');
     if (url) {
-      await saveControlConfig({ webtriggerUrl: url, webtriggerRegistered: true });
-      try {
-        await invokeRemote('pulsegate-remote', {
-          path: '/api/tenant/register',
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ webtriggerUrl: url, cloudId }),
-        });
-      } catch {
-        // Remote registration will also occur on simulate start
-      }
+      await saveControlConfig({ webtriggerUrl: url });
     }
     return url;
   } catch {
     return null;
   }
 }
+
+resolver.define('warmRemote', async () => {
+  try {
+    const res = await invokeRemote('pulsegate-remote', { path: '/health', method: 'GET' });
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+});
 
 resolver.define('getIssueControlData', async ({ payload, context }) => {
   const cloudId = getCloudId(context);
@@ -86,7 +95,7 @@ resolver.define('getIssueControlData', async ({ payload, context }) => {
     cloudId,
     assessment,
     realtimeAuth,
-    appId: context?.extension?.app?.id || process.env.FORGE_APP_ID || '',
+    appUuid: getAppUuid(context),
     seeded: Boolean(cfg.seeded),
   };
 });
@@ -97,26 +106,32 @@ resolver.define('startCanarySimulation', async ({ payload, context }) => {
   const serviceId = payload?.serviceId || 'checkout-api';
   const scenario = payload?.scenario || 'DEGRADED_CHECKOUT_SPIKE';
 
-  const webtriggerUrl = await resolveAndRegisterWebtrigger(cloudId);
-
-  const res = await invokeRemote('pulsegate-remote', {
-    path: '/api/simulate',
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      issueKey,
-      serviceId,
-      scenario,
-      cloudId,
-      webtriggerUrl,
-      totalSteps: 10,
-      intervalSeconds: 1.5,
-    }),
+  const webtriggerUrl = await getWebtriggerUrl();
+  const bodyStr = JSON.stringify({
+    issueKey,
+    serviceId,
+    scenario,
+    cloudId,
+    webtriggerUrl,
+    totalSteps: 10,
+    intervalSeconds: 1.5,
   });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Remote canary start failed (${res.status}): ${errText}`);
+  let res = null;
+  let lastErrText = '';
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    res = await invokeRemote('pulsegate-remote', {
+      path: '/api/simulate',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyStr,
+    });
+    if (res.ok) break;
+    lastErrText = await res.text();
+    if (![502, 503, 504].includes(res.status) || attempt === 3) {
+      throw new Error(`Remote canary start failed (${res.status}): ${lastErrText.slice(0, 240)}`);
+    }
+    await new Promise((r) => setTimeout(r, 2000));
   }
 
   const started = await res.json();
@@ -276,11 +291,12 @@ resolver.define('getProjectControlCenter', async ({ context }) => {
 
   let webtriggerUrl = cfg.webtriggerUrl || null;
   if (!webtriggerUrl) {
-    webtriggerUrl = await resolveAndRegisterWebtrigger(cloudId);
+    webtriggerUrl = await getWebtriggerUrl();
   }
 
   return {
     cloudId,
+    appUuid: getAppUuid(context),
     services,
     incidents,
     adrs,
@@ -294,9 +310,10 @@ resolver.define('getProjectControlCenter', async ({ context }) => {
 
 resolver.define('runDemoSeeder', async ({ payload, context }) => {
   const cloudId = getCloudId(context);
-  await resolveAndRegisterWebtrigger(cloudId);
+  await getWebtriggerUrl();
   const res = await runDemoSeeder({
     includeActiveIncident: Boolean(payload?.includeActiveIncident),
+    preferredProjectKey: payload?.projectKey || context?.extension?.project?.key || null,
     actorAccountId: context?.accountId || 'user',
   });
   await publishControlPlaneEvent(cloudId, 'DEMO_SEEDED', res);
@@ -369,17 +386,23 @@ resolver.define('getAdrPolicyData', async ({ payload }) => {
 
 resolver.define('getRunbookDriftData', async ({ context }) => {
   const pageId = String(context?.extension?.content?.id || '');
-  const state = pageId ? await getRunbookState(pageId) : null;
-  const runbooks = await listRunbooks();
+  const [kvsState, prop, runbooks] = await Promise.all([
+    pageId ? getRunbookState(pageId) : null,
+    pageId ? getConfluenceRunbookDrift(pageId) : null,
+    listRunbooks(),
+  ]);
+  const propVal = prop?.value || {};
+  const merged = {
+    pageId,
+    title: kvsState?.title || 'Confluence Runbook',
+    serviceId: propVal.serviceId || kvsState?.serviceId || 'checkout-api',
+    driftDetected: Boolean(propVal.driftDetected ?? kvsState?.driftDetected),
+    driftReason: propVal.driftReason || kvsState?.driftReason || '',
+    linkedIncidentKey: propVal.linkedIncidentKey || kvsState?.linkedIncidentKey || '',
+  };
   return {
     pageId,
-    state: state || {
-      pageId,
-      title: 'Confluence Runbook',
-      serviceId: 'checkout-api',
-      driftDetected: false,
-      driftReason: '',
-    },
+    state: merged,
     allRunbooks: runbooks,
   };
 });
@@ -395,6 +418,13 @@ resolver.define('reconcileRunbookDrift', async ({ payload, context }) => {
     driftReason: '',
     reconciledBy: context?.accountId || 'user',
     reconciledAt: new Date().toISOString(),
+  });
+  await flagConfluenceRunbookDrift(pageId, {
+    title: 'PulseGate: Runbook Synced',
+    tooltip: 'Runbook reconciled with production telemetry',
+    driftDetected: false,
+    driftReason: '',
+    serviceId: updated.serviceId,
   });
   await appendAuditEntry({
     action: 'RUNBOOK_DRIFT_RECONCILED',

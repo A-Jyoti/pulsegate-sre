@@ -310,7 +310,7 @@ resources:
 
 remotes:
   - key: pulsegate-remote
-    baseUrl: https://pulsegate-remote-placeholder.run.app
+    baseUrl: https://pulsegate-remote-agent.onrender.com
     operations:
       - compute
       - fetch

@@ -3,6 +3,7 @@ import {
   createConfluencePostmortem,
   createLinkedJiraIncident,
   flagConfluenceRunbookDrift,
+  getConfluenceRunbookDrift,
 } from '../services/atlassianApi.js';
 import { publishControlPlaneEvent } from '../services/realtimeService.js';
 import {
@@ -69,6 +70,10 @@ export async function handleQueueEvent(event, context) {
       await flagConfluenceRunbookDrift(runbookPageId, {
         title: 'Runbook Drift Detected',
         tooltip: driftInfo.driftReason,
+        driftDetected: true,
+        driftReason: driftInfo.driftReason,
+        serviceId,
+        linkedIncidentKey: jsmResult.key || incidentId,
       });
     }
 
@@ -79,6 +84,7 @@ export async function handleQueueEvent(event, context) {
       serviceId,
       severity: 'Sev-1',
       status: 'OPEN',
+      autoCreatedByCanary: true,
       title: `Canary Rollback: ${serviceId} (${issueKey})`,
       postmortemPageId: pmResult.pageId || null,
       postmortemTitle: pmResult.title || null,
@@ -124,11 +130,18 @@ export async function handleRunbookBylineProperties(payload) {
   if (!contentId) {
     return { title: 'PulseGate Runbook', tooltip: 'Runbook health verified' };
   }
-  const state = await getRunbookState(String(contentId));
-  if (state?.driftDetected) {
+  const [kvsState, prop] = await Promise.all([
+    getRunbookState(String(contentId)),
+    getConfluenceRunbookDrift(String(contentId)),
+  ]);
+  const propVal = prop?.value || {};
+  const driftDetected = Boolean(propVal.driftDetected ?? kvsState?.driftDetected);
+  const driftReason = propVal.driftReason || kvsState?.driftReason || '';
+
+  if (driftDetected) {
     return {
       title: 'Runbook Drift Detected',
-      tooltip: state.driftReason || 'Recent canary incident diverged from this runbook',
+      tooltip: driftReason || 'Recent canary incident diverged from this runbook',
     };
   }
   return {

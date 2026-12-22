@@ -185,9 +185,39 @@ export async function createConfluencePostmortem({
   }
 }
 
+export async function getConfluenceRunbookDrift(pageId) {
+  if (!pageId) return null;
+  try {
+    const res = await api
+      .asApp()
+      .requestConfluence(route`/wiki/api/v2/pages/${pageId}/properties?key=pulsegate-runbook-drift`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const prop = (data?.results || [])[0];
+    return prop ? { propertyId: prop.id, version: prop.version?.number || 1, value: prop.value } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function flagConfluenceRunbookDrift(pageId, driftPayload) {
   if (!pageId) return { updated: false };
   try {
+    const existing = await getConfluenceRunbookDrift(pageId);
+    if (existing?.propertyId) {
+      const putRes = await api
+        .asApp()
+        .requestConfluence(route`/wiki/api/v2/pages/${pageId}/properties/${existing.propertyId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            key: 'pulsegate-runbook-drift',
+            value: driftPayload,
+            version: { number: existing.version + 1 },
+          }),
+        });
+      return { updated: putRes.ok, status: putRes.status };
+    }
     const res = await api
       .asApp()
       .requestConfluence(route`/wiki/api/v2/pages/${pageId}/properties`, {

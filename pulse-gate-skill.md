@@ -5,13 +5,13 @@ Use this skill whenever the developer asks you to investigate a failed canary ro
 ## Prerequisites
 Connect your AI coding client to PulseGate's Atlassian Forge MCP server:
 
-- **Remote MCP Server URL:** `https://mcp.atlassian.com/forge/<PULSEGATE_APP_UUID>`
+- **Remote MCP Server URL:** `https://mcp.atlassian.com/forge/1997a7d0-f841-4dae-9cc6-2940a6828e7a`
 - **Auth:** Atlassian OAuth 2.1 (prompted automatically on first connection)
 - **Site Admin Requirement:** Ensure PulseGate's `PulseGate SRE MCP` tools are enabled in **Atlassian Administration → Apps → Sites → Connected apps**.
 
 ### Claude Code CLI Setup
 ```bash
-claude mcp add --transport http pulsegate https://mcp.atlassian.com/forge/<PULSEGATE_APP_UUID>
+claude mcp add --transport http pulsegate https://mcp.atlassian.com/forge/1997a7d0-f841-4dae-9cc6-2940a6828e7a
 ```
 
 ### Cursor / Windsurf / VS Code (`mcp.json`) Setup
@@ -19,7 +19,7 @@ claude mcp add --transport http pulsegate https://mcp.atlassian.com/forge/<PULSE
 {
   "mcpServers": {
     "pulsegate": {
-      "url": "https://mcp.atlassian.com/forge/<PULSEGATE_APP_UUID>"
+      "url": "https://mcp.atlassian.com/forge/1997a7d0-f841-4dae-9cc6-2940a6828e7a"
     }
   }
 }

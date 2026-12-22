@@ -87,7 +87,9 @@ export async function saveCanaryRun(issueKey, data) {
     updatedAt: new Date().toISOString(),
   };
   await kvs.set(`${KEY_PREFIX.CANARY}${issueKey}`, payload);
-  await kvs.set(`${KEY_PREFIX.CANARY}latest`, payload);
+  if (!String(issueKey).startsWith('VERIFY-')) {
+    await kvs.set(`${KEY_PREFIX.CANARY}latest`, payload);
+  }
   return payload;
 }
 

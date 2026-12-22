@@ -17,7 +17,8 @@ query ${TWG_WORK_ITEM_OPERATION}($workItemAri: ID!, $userAri: ID!) {
         __typename
         ... on JiraWorkItem {
           id
-          title
+          key
+          summary
           status {
             name
           }
@@ -25,6 +26,54 @@ query ${TWG_WORK_ITEM_OPERATION}($workItemAri: ID!, $userAri: ID!) {
       }
     }
   }
+  jiraWorkItemDevelopmentArtifacts(id: $workItemAri, first: 20) {
+    edges {
+      node {
+        __typename
+        ... on ExternalPullRequest {
+          id
+          title
+          containerId
+        }
+        ... on ExternalRepository {
+          id
+          name
+        }
+      }
+    }
+  }
+  jiraWorkItemLinkedExternalDeployments(id: $workItemAri, first: 10) {
+    edges {
+      node {
+        __typename
+        ... on ExternalDeployment {
+          id
+          displayName
+          environment {
+            displayName
+            type
+          }
+          state
+        }
+      }
+    }
+  }
+  atlassianUserInTeams(userId: $userAri, first: 10) {
+    edges {
+      node {
+        __typename
+        ... on AtlassianTeam {
+          id
+          displayName
+        }
+      }
+    }
+  }
+}
+`;
+
+export const TWG_SUPPORTED_SUBSET_QUERY = `
+query ${TWG_WORK_ITEM_OPERATION}($workItemAri: ID!, $userAri: ID!) {
   jiraWorkItemDevelopmentArtifacts(id: $workItemAri, first: 20) {
     edges {
       node {
@@ -108,7 +157,10 @@ function extractTwgNodes(data) {
     for (const edge of conn?.edges || []) {
       const node = edge?.node;
       if (!node) continue;
-      const label = node.title || node.name || node.displayName || node.id || node.__typename;
+      const label =
+        node.key && node.summary
+          ? `${node.key}: ${node.summary}`
+          : node.summary || node.title || node.name || node.displayName || node.id || node.__typename;
       nodes.push({
         id: node.id || label,
         type: node.__typename || 'Unknown',
@@ -214,7 +266,13 @@ export async function queryBlastRadiusGraph({ cloudId, issueId, issueKey, accoun
 
   if (useAsUser && cloudId && issueId) {
     try {
-      const result = await callTwgWithRetry(TWG_WORK_ITEM_QUERY, { workItemAri, userAri });
+      let executedQuery = TWG_WORK_ITEM_QUERY;
+      let result = await callTwgWithRetry(executedQuery, { workItemAri, userAri });
+      const errMsg = result?.errors?.map((e) => e.message).join('; ') || '';
+      if (result?.errors?.length && errMsg.includes('not implemented')) {
+        executedQuery = TWG_SUPPORTED_SUBSET_QUERY;
+        result = await callTwgWithRetry(executedQuery, { workItemAri, userAri });
+      }
       if (result && !result.errors?.length && result.data) {
         const { nodes, edges } = extractTwgNodes(result.data);
         const externalTopo = await getExternalTopology();
@@ -224,7 +282,7 @@ export async function queryBlastRadiusGraph({ cloudId, issueId, issueKey, accoun
         return {
           mode: 'LIVE_TWG',
           operationName: TWG_WORK_ITEM_OPERATION,
-          query: TWG_WORK_ITEM_QUERY.trim(),
+          query: executedQuery.trim(),
           variables: { workItemAri, userAri },
           latencyMs: Date.now() - started,
           nodeCount: combinedNodes.length,

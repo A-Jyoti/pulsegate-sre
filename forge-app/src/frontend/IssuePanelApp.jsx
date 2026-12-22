@@ -79,6 +79,7 @@ const IssuePanelApp = () => {
 
   useEffect(() => {
     loadData();
+    invoke('warmRemote').catch(() => {});
   }, [loadData]);
 
   // Subscribe to Forge Realtime global channel with subscribe-only scoped token
@@ -126,23 +127,38 @@ const IssuePanelApp = () => {
   }, [data?.realtimeAuth?.channel, data?.realtimeAuth?.token, issueKey, loadData]);
 
   const handleStartSimulation = async (scenario) => {
+    const serviceId = data?.assessment?.serviceId || 'checkout-api';
     try {
       setBusyAction(scenario);
-      setActionBanner(null);
+      setActionBanner({
+        appearance: 'information',
+        title: 'Connecting to Forge Remote Canary Engine...',
+        body: `Starting ${scenario} for ${serviceId} (auto-waking remote container if idle).`,
+      });
       setLiveTicks([]);
       setCanaryStatus('RUNNING');
-      const serviceId = data?.assessment?.serviceId || 'checkout-api';
-      const res = await invoke('startCanarySimulation', {
-        issueKey,
-        serviceId,
-        scenario,
-      });
+      let res;
+      try {
+        res = await invoke('startCanarySimulation', {
+          issueKey,
+          serviceId,
+          scenario,
+        });
+      } catch (firstErr) {
+        await invoke('warmRemote').catch(() => {});
+        res = await invoke('startCanarySimulation', {
+          issueKey,
+          serviceId,
+          scenario,
+        });
+      }
       setActionBanner({
         appearance: 'information',
         title: `Canary Simulation Started (${res.runId})`,
         body: `Streaming Welch's t-test telemetry over Forge Realtime for ${serviceId} (${scenario}).`,
       });
     } catch (err) {
+      setCanaryStatus(null);
       setActionBanner({
         appearance: 'error',
         title: 'Simulation Start Error',
